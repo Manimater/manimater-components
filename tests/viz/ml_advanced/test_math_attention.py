@@ -57,3 +57,42 @@ def test_sliding_window_evicts_the_oldest_token():
     assert all(len(s.attended) <= 3 for s in steps)
     with pytest.raises(ValueError):
         kv_cache_steps(3, window=0)
+
+
+def test_cross_attention_is_invariant_to_key_value_permutation():
+    Q = np.array([[1.0, 0.0], [0.0, 1.0]])
+    K = np.array([[1.0, 0.0], [0.0, 1.0], [-1.0, 1.0]])
+    V = np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]])
+    order = [2, 0, 1]
+    weights = attention_weights(Q, K)
+    reordered = attention_weights(Q, K[order])
+    assert weights.shape == (2, 3)
+    assert np.allclose(reordered, weights[:, order])
+    assert np.allclose(attention_output(Q, K, V), attention_output(Q, K[order], V[order]))
+
+
+def test_cross_attention_uniform_weights_and_shape_errors():
+    Q = np.zeros((2, 2))
+    K = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
+    V = np.array([[1.0, 3.0], [4.0, 6.0], [7.0, 9.0]])
+    assert np.allclose(attention_weights(Q, K), np.full((2, 3), 1 / 3))
+    assert np.allclose(attention_output(Q, K, V), [[4.0, 6.0], [4.0, 6.0]])
+    with pytest.raises(ValueError, match="one row per key"):
+        attention_output(Q, K, V[:2])
+    with pytest.raises(ValueError, match="as many queries as keys"):
+        attention_scores(Q, K, causal=True)
+
+
+def test_causal_attention_ignores_future_keys_and_values():
+    Q = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
+    K = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
+    V = np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]])
+    baseline = attention_output(Q, K, V, causal=True)
+    K_future = K.copy()
+    V_future = V.copy()
+    K_future[2] = [100.0, -100.0]
+    V_future[2] = [999.0, 999.0]
+    changed = attention_output(Q, K_future, V_future, causal=True)
+    assert np.allclose(baseline[:2], changed[:2])
+    assert not np.allclose(baseline[2], changed[2])
+  
